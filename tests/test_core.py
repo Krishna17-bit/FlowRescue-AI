@@ -50,3 +50,18 @@ def test_api_rejects_invalid(client):
 
 def test_scenarios_static(broken):
     assert all(x['validation_type'].startswith('static') for x in replay_scenarios(broken))
+
+
+def test_cycle_detected_without_repair():
+    workflow = {
+        "nodes": [
+            {"name": "Start", "type": "n8n-nodes-base.manualTrigger"},
+            {"name": "Step", "type": "n8n-nodes-base.set"},
+        ],
+        "connections": {
+            "Start": {"main": [[{"node": "Step", "type": "main", "index": 0}]]},
+            "Step": {"main": [[{"node": "Start", "type": "main", "index": 0}]]},
+        },
+    }
+    assert "CYCLE_REVIEW" in {finding["code"] for finding in analyze(workflow)["findings"]}
+    assert repair(workflow) == (workflow, [])

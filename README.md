@@ -1,117 +1,93 @@
 # FlowRescue AI
 
-**Find the failures before your customers do.** An open-source, local-first **n8n workflow static analyser** with an interactive graph, deterministic risk rules, conservative repair proposals, fault-scenario flags, and downloadable JSON evidence.
+Static analysis and reviewable repairs for n8n workflow JSON.
 
-![Illustrative product preview](assets/product-preview.svg)
+## Business problem
 
-> The preview image is a design illustration, **not** a captured screenshot. The web dashboard runs the included analysis API on your machine. The tool does **not** execute n8n workflows, inject real network faults, connect to production n8n instances, or guarantee workflow safety.
+Workflow authors need to identify invalid graph references and operational risks before importing changes into an n8n workspace.
 
-## Why build this?
+## Intended users
 
-An agency can import a client workflow and identify disconnected branches, broken references, missing request timeouts, suspicious inline credentials and risks from retrying mutations without idempotency. It generates reviewable, minimal changes and preserves original JSON for comparison. It **does not** claim to fix all problems automatically.
+Workflow engineers, automation agencies and technical reviewers.
 
-## Architecture
+## Implemented capabilities
 
-![FlowRescue system architecture](assets/architecture.svg)
+Graph validation, deterministic risk rules, a topology dashboard, bounded repair suggestions, before-and-after static verification and JSON reports.
+
+## System architecture
 
 ```mermaid
-flowchart TD
-    A[Import n8n workflow JSON] --> B[Schema and node parser]
-    B --> C[Graph connectivity validator]
-    B --> D[Deterministic risk checks]
-    C --> E[Findings and recommendations]
-    D --> E
-    E --> F[Safe patch proposer]
-    F --> G[Before and after static verification]
-    G --> H[Reviewable JSON export and evidence report]
+flowchart LR
+    JSON[Workflow JSON] --> API[FastAPI]
+    API --> Core[Parser and graph checks]
+    Core --> Findings[Findings]
+    Findings --> Patch[Repair proposal]
+    Patch --> Compare[Static verification and JSON report]
 ```
 
-## Run locally
+## Technology stack
 
-Python 3.10 or newer recommended.
+Python, FastAPI, native browser UI, Docker and pytest.
+
+## Repository structure
+
+The repository root is canonical. `flowrescue/`, `examples/` and `tests/` under the root are maintained entry points. The nested `FlowRescue-AI/` tree remains available for existing consumers.
+
+## Quick start
+
+From a fresh clone, activate a Python virtual environment before installing dependencies. The terminal examples below use separate shell commands from the same start directory unless the snippet changes directory.
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate   # Windows: .venv\\Scripts\\activate
-pip install -r requirements.txt
+python -m pip install -r requirements-dev.txt
 uvicorn flowrescue.web:app --host 127.0.0.1 --port 8080
 ```
 
-Open **http://127.0.0.1:8080** and click **Load broken demo**. Or run with Docker:
+## Reproducible demonstration
+
+Run from the project directory containing the installed source. For the repositories with a nested app, follow the working directory shown in the command.
 
 ```bash
-docker compose up --build
+# Open http://127.0.0.1:8080 and choose Load broken demo,
+# or examine the terminal output:
+python - <<'RUN'
+import json
+from pathlib import Path
+from flowrescue.core import analyze, repair, verify_changes
+workflow = json.loads(Path("examples/broken-workflow.json").read_text())
+patched, changes = repair(workflow)
+print(sorted({finding["code"] for finding in analyze(workflow)["findings"]}))
+print(verify_changes(workflow, patched)["resolved_codes"])
+RUN
 ```
 
-The demo loads `examples/broken-workflow.json`, an intentionally flawed n8n customer-intake workflow. No credentials or paid AI provider are required. Upload your own workflow JSON to analyse it. Do **not** import real credentials or secrets into untrusted sites.
+### Example input and output
 
-## Demo in 90 seconds
+The [fixture](examples/broken-workflow.json) triggers findings including HTTP_TIMEOUT and RETRY_IDEMPOTENCY. The proposed timeout resolves HTTP_TIMEOUT. The mutation retry remains a manual review item.
 
-1. Open the dashboard and click **Load broken demo**.
-2. Inspect the interactive workflow topology and disconnected metrics node.
-3. Review HTTP timeout and unsafe POST retry findings.
-4. Inspect the suggested **10,000 ms timeout** patch. Other high-risk issues remain flagged for manual action.
-5. Click **Export repaired JSON** to download a conservative proposed patch, or **Download report** for a detailed JSON report.
-6. Compare `examples/broken-workflow.json`, `examples/proposed-repair.json`, and `reports/demo-evidence.json`.
+## Testing
 
-The example CRM URL uses `example.invalid` on purpose and must be configured to a real, authorised test endpoint before manual testing in n8n. Do not activate it as a production workflow.
-
-## Supported analysis rules
-
-| Rule | Meaning | Repair behaviour |
-|---|---|---|
-| `NO_TRIGGER` | No recognised trigger node | Manual |
-| `MISSING_SOURCE` / `MISSING_TARGET` | Connection to absent node | Manual |
-| `UNREACHABLE` | Branch unreachable from triggers | Manual |
-| `DISCONNECTED` | Non-trigger node has no incoming edge | Manual |
-| `HTTP_URL_MISSING` | HTTP endpoint unset | Manual |
-| `HTTP_TIMEOUT` | No explicit HTTP timeout | **Proposes 10-second timeout** |
-| `HTTP_RETRY` | HTTP retry disabled | Manual: retries may be unsafe |
-| `RETRY_IDEMPOTENCY` | POST/PUT/PATCH with retries | Manual: use idempotency keys |
-| `POSSIBLE_INLINE_SECRET` | Parameter resembles literal token | Manual: rotate and use credentials |
-| `CODE_REVIEW` | Certain dynamic Code node patterns | Manual |
-| `CYCLE_REVIEW` | Directed graph cycle | Manual |
-
-Rules are **heuristics**, not complete n8n semantic validation. Static absence of a finding is not a guarantee. Scenario checks explicitly report only whether the corresponding static rule fired.
-
-## API
-
-- `GET /health` — service health and mode declaration
-- `GET /api/demo` — sample workflow
-- `POST /api/analyze` — findings and node/edge counts
-- `POST /api/scenarios` — static fault-condition checks
-- `POST /api/repair` — minimally patched workflow with structured change log
-- `POST /api/report` — analysis and before/after verification report
-- `GET /docs` — FastAPI's interactive OpenAPI documentation
-
-POST format: `{"workflow": <imported n8n workflow JSON>}`. API request bodies are limited at the application workflow level by node count, but this is not a hardened internet-facing multi-tenant API.
-
-## Verification
+Install pytest if your project requirements did not already install it.
 
 ```bash
-pip install -r requirements-dev.txt
-pytest -q
+python -m pytest -q
 ```
 
-The test suite includes nine tests spanning graph findings, safe repair immutability, a clean baseline, broken edges, credential heuristics, input errors, and the HTTP API. The report file in `reports/` is generated by the local core logic—not invented sample counts.
+## Security and privacy
 
-## Security and limitations
+Use sanitised workflow exports, keep analysis local, and review any proposal before importing it into n8n. The HTTP application is intended for a trusted workstation.
 
-- Run locally or behind authenticated access. **Do not expose the API publicly without access control, size-limiting reverse proxy, and a security review.**
-- The app does not execute user-submitted code, LLM prompts, workflow nodes, or external APIs. Workflow JSON is analysed in memory.
-- Changes are suggestions downloaded as JSON, **never deployed automatically**.
-- Some n8n node schemas and parameters vary by version. Import the JSON into a safe, isolated n8n instance and inspect changes before use.
-- No authenticated n8n API monitoring, browser-recorded live screenshots, AI-generated freeform fixes, real fault injection, or certified production deployment are included in v0.1.
+## Deployment boundaries
 
-## Tech stack
+`docker compose up --build` from the root uses a loopback port mapping and a read-only container filesystem. Open port 8080 locally.
 
-Python · FastAPI · deterministic graph analysis · local HTML/CSS/JS dashboard · Pytest · Docker
+## Known limitations
 
-## References
+Rules evaluate static JSON. Scenario flags describe inferred risk. Connector behaviour, runtime timing and service outages require separate validation.
 
-- [n8n API reference](https://docs.n8n.io/api/api-reference/)
-- [n8n executions documentation](https://docs.n8n.io/workflows/executions/)
+## Roadmap
+
+Expand versioned fixtures and review the nested compatibility layout with downstream users.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+[MIT](LICENSE).
